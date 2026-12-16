@@ -1,0 +1,29 @@
+name: New Curated Diagnostic Tool
+description: Propose a new read-only YAML diagnostic tool for Oracle, MySQL, or PostgreSQL.
+title: "[Tool]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Target Database Engine
+      options:
+        - Oracle
+        - MySQL
+        - PostgreSQL
+    validations:
+      required: true
+  - type: textarea
+    id: sql
+    attributes:
+      label: Proposed Read-Only SQL & Version Notes
+      description: Include parameterized bind variables and any version-specific notes (e.g. Oracle 11g vs 19c RAC, MySQL 5.7 vs 8.0/8.4).
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: DBA Troubleshooting Use Case
+      placeholder: What incident or bottleneck does this diagnostic tool solve?
+    validations:
+      required: true

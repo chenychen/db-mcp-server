@@ -1,0 +1,68 @@
+# ==============================================================================
+# Example Production / Staging Sources Template
+#
+# Copy to `config/sources.local.yaml` (gitignored & auto-loaded on startup)
+# and customize for your environment. NEVER commit real passwords or internal IPs!
+# ==============================================================================
+
+sources:
+  oracle_prod_rac:
+    kind: oracle
+    enabled: true
+    env: prod
+    restrict_level: strict          # strict = curated tools only (recommended for prod)
+    description: "Production Oracle 19c RAC via TNS alias"
+    dsn: "ORACLE_PROD_TNS"
+    oracle_thick_mode: true
+    oracle_lib_dir: "${ORACLE_CLIENT_LIB_DIR:-/opt/oracle/instantclient_19_25}"
+    user_env: "ORACLE_RO_USER"
+    password_env: "ORACLE_RO_PASSWORD"
+    timeout_sec: 30
+    max_rows: 200
+    tags: ["oracle", "prod", "19c", "rac"]
+
+  oracle_staging_direct:
+    kind: oracle
+    enabled: true
+    env: staging
+    restrict_level: readonly_sql    # allows firewall-gated ad-hoc SELECT
+    description: "Staging Oracle 19c for deep SQL tuning"
+    host: "192.0.2.10"
+    port: 1521
+    service_name: "orcl_staging"
+    oracle_thick_mode: true
+    user_env: "ORACLE_RO_USER"
+    password_env: "ORACLE_RO_PASSWORD"
+    timeout_sec: 30
+    max_rows: 300
+    tags: ["oracle", "19c", "staging"]
+
+  mysql_prod_01:
+    kind: mysql
+    enabled: true
+    env: prod
+    restrict_level: strict
+    description: "MySQL 8.0 production primary/replica"
+    host: "198.51.100.20"
+    port: 3306
+    database: "information_schema"
+    user_env: "MYSQL_RO_USER"
+    password_env: "MYSQL_RO_PASSWORD"
+    timeout_sec: 20
+    max_rows: 200
+    tags: ["mysql", "prod", "8.0"]
+
+  pg_prod_01:
+    kind: postgres
+    enabled: true
+    env: prod
+    restrict_level: strict
+    description: "PostgreSQL 16 production cluster"
+    host: "203.0.113.30"
+    port: 5432
+    database: "appdb"
+    user_env: "PG_RO_USER"
+    password_env: "PG_RO_PASSWORD"
+    timeout_sec: 20
+    max_rows: 200
+    tags: ["postgres", "prod", "16"]

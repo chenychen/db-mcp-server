@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "db-mcp-server-stdio": {
+      "command": "python",
+      "args": [
+        "/path/to/db-mcp-server/server.py",
+        "--transport",
+        "stdio"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "DB_MCP_LOG_LEVEL": "WARNING"
+      }
+    },
+    "db-mcp-server-http": {
+      "serverUrl": "http://192.0.2.10:8095/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_DB_MCP_TOKEN"
+      }
+    }
+  }
+}

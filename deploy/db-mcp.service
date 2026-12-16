@@ -1,0 +1,23 @@
+[Unit]
+Description=Enterprise Read-Only DBA MCP Server (db-mcp)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dbmcp
+Group=dbmcp
+WorkingDirectory=/opt/db-mcp
+Environment=PYTHONUTF8=1
+EnvironmentFile=-/opt/db-mcp/.env
+ExecStart=/opt/db-mcp/.venv/bin/python /opt/db-mcp/server.py --transport http
+LimitNOFILE=65536
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/db-mcp/logs /opt/db-mcp/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

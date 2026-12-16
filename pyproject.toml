@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "db-mcp-server"
+version = "1.0.0"
+description = "Enterprise Read-Only DBA MCP Server for Oracle (11g/12c/19c RAC), MySQL (5.7/8.0/8.4), PostgreSQL (14-17), and SQLite with 6-layer SQL firewall and declarative YAML diagnostics."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+keywords = ["mcp", "model-context-protocol", "dba", "oracle", "mysql", "postgresql", "database", "readonly", "sql-firewall"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: System Administrators",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = [
+    "PyYAML>=6.0",
+    "sqlparse>=0.4.4",
+]
+
+[project.optional-dependencies]
+oracle = ["oracledb>=2.0.0"]
+mysql = ["PyMySQL>=1.1.0", "cryptography>=41.0.0"]
+postgres = ["psycopg[binary]>=3.1.0"]
+all = [
+    "oracledb>=2.0.0",
+    "PyMySQL>=1.1.0",
+    "cryptography>=41.0.0",
+    "psycopg[binary]>=3.1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/chenychen/db-mcp-server"
+Repository = "https://github.com/chenychen/db-mcp-server"
+Issues = "https://github.com/chenychen/db-mcp-server/issues"
+
+[project.scripts]
+db-mcp-server = "server:main"
+
+[tool.setuptools]
+py-modules = ["server"]
+packages = ["db_mcp", "db_mcp.adapters"]

@@ -1,0 +1,24 @@
+# ==============================================================================
+# Default Out-of-the-Box Sources Configuration
+#
+# Ready for immediate zero-dependency demo via:
+#   python server.py --init-demo-db
+#   python server.py --check-config
+#
+# IMPORTANT: Keep your real production database inventory in gitignored
+# `config/sources.local.yaml` (automatically merged at startup) or point
+# `DB_MCP_SOURCES_FILE` to a private file outside this repository.
+# See `config/sources.example.yaml` for Oracle / MySQL / PostgreSQL templates.
+# ==============================================================================
+
+sources:
+  demo_sqlite:
+    kind: sqlite
+    enabled: true
+    env: demo
+    restrict_level: readonly_sql
+    description: "Built-in SQLite demo database for zero-dependency quickstart and self-tests"
+    sqlite_path: "data/demo_dba.db"
+    timeout_sec: 10
+    max_rows: 200
+    tags: ["sqlite", "demo"]

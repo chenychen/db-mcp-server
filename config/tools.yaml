@@ -1,0 +1,852 @@
+# ==============================================================================
+# Curated Read-Only DBA Diagnostic Toolsets (Google genai-toolbox declarative style)
+#
+# - Parameterized bind variables ONLY (:name for Oracle/SQLite, %(name)s for MySQL/PG)
+# - Automatic version routing:
+#     * Oracle 11.2.0.4 uses `statement_11g` automatically (no FETCH FIRST / 12c+ cols)
+#     * MySQL 5.7 uses `statement_57` automatically (information_schema vs performance_schema)
+#     * MySQL 8.4+ uses `statement_84` automatically (e.g. SHOW REPLICA STATUS)
+# - Every statement is STILL verified by SqlGuard at runtime (defense in depth)
+# ==============================================================================
+
+tools:
+  # ============================================================================
+  # ORACLE (11.2.0.4 / 12c / 19c)
+  # ============================================================================
+
+  oracle_instance_overview:
+    kind: oracle
+    description: "Oracle instance & database overview: RAC nodes, version, startup time, open/log mode, database role."
+    tags: ["oracle", "health", "rac"]
+    statement: |
+      SELECT i.inst_id, i.instance_name, i.host_name, i.version, i.status,
+             TO_CHAR(i.startup_time, 'YYYY-MM-DD HH24:MI:SS') AS startup_time,
+             d.name AS db_name, d.open_mode, d.log_mode, d.database_role, d.platform_name
+      FROM gv$instance i
+      CROSS JOIN v$database d
+      ORDER BY i.inst_id
+
+  oracle_active_sessions:
+    kind: oracle
+    description: "Active non-idle Oracle sessions across RAC nodes with wait event, SQL_ID, blocking info, and elapsed seconds."
+    tags: ["oracle", "session", "wait", "rac"]
+    parameters:
+      - name: limit
+        type: integer
+        description: "Max sessions to return (default 50, max 200)"
+        default: 50
+        minimum: 1
+        maximum: 200
+    statement: |
+      SELECT s.inst_id, s.sid, s.serial#, s.username, s.machine, s.program, s.module,
+             s.sql_id, s.sql_child_number, s.event, s.wait_class, s.state,
+             s.seconds_in_wait, s.last_call_et,
+             s.blocking_instance, s.blocking_session
+      FROM gv$session s
+      WHERE s.type = 'USER'
+        AND s.status = 'ACTIVE'
+        AND s.wait_class <> 'Idle'
+      ORDER BY s.last_call_et DESC
+      FETCH FIRST :limit ROWS ONLY
+    statement_11g: |
+      SELECT * FROM (
+        SELECT s.inst_id, s.sid, s.serial#, s.username, s.machine, s.program, s.module,
+               s.sql_id, s.sql_child_number, s.event, s.wait_class, s.state,
+               s.seconds_in_wait, s.last_call_et,
+               s.blocking_instance, s.blocking_session
+        FROM gv$session s
+        WHERE s.type = 'USER'
+          AND s.status = 'ACTIVE'
+          AND s.wait_class <> 'Idle'
+        ORDER BY s.last_call_et DESC
+      ) WHERE ROWNUM <= :limit
+
+  oracle_lock_chain:
+    kind: oracle
+    description: "RAC-aware blocking lock chain: identifies blocked waiters, root blockers, wait seconds, and SQL_IDs."
+    tags: ["oracle", "lock", "rac"]
+    parameters:
+      - name: min_wait_sec
+        type: integer
+        description: "Minimum wait time in seconds (default 5)"
+        default: 5
+        minimum: 0
+        maximum: 86400
+    statement: |
+      SELECT w.inst_id AS waiter_inst, w.sid AS waiter_sid, w.serial# AS waiter_serial,
+             w.username AS waiter_user, w.machine AS waiter_machine, w.sql_id AS waiter_sql_id,
+             w.event AS waiter_event, w.seconds_in_wait AS wait_sec,
+             w.blocking_instance AS blocker_inst, w.blocking_session AS blocker_sid,
+             b.serial# AS blocker_serial, b.username AS blocker_user, b.status AS blocker_status,
+             b.machine AS blocker_machine, b.program AS blocker_program,
+             b.sql_id AS blocker_sql_id, b.prev_sql_id AS blocker_prev_sql_id,
+             b.event AS blocker_event, b.last_call_et AS blocker_call_sec,
+             CASE WHEN b.blocking_session IS NULL THEN 'ROOT_BLOCKER' ELSE 'INTERMEDIATE' END AS blocker_role
+      FROM gv$session w
+      LEFT JOIN gv$session b
+        ON b.inst_id = w.blocking_instance AND b.sid = w.blocking_session
+      WHERE w.blocking_session IS NOT NULL
+        AND w.seconds_in_wait >= :min_wait_sec
+      ORDER BY w.seconds_in_wait DESC
+
+  oracle_tablespace_usage:
+    kind: oracle
+    description: "Accurate Oracle tablespace usage including autoextend max ceiling (UsedRate_Max), avoiding stale dba_tablespace_usage_metrics TS$ lag."
+    tags: ["oracle", "storage", "tablespace"]
+    statement: |
+      WITH df AS (
+        SELECT tablespace_name,
+               COUNT(*) AS file_cnt,
+               ROUND(SUM(bytes) / 1024 / 1024 / 1024, 2) AS alloc_gb,
+               ROUND(SUM(CASE WHEN autoextensible = 'YES' AND maxbytes > bytes THEN maxbytes ELSE bytes END) / 1024 / 1024 / 1024, 2) AS max_gb
+        FROM dba_data_files
+        GROUP BY tablespace_name
+      ),
+      fs AS (
+        SELECT tablespace_name,
+               ROUND(SUM(bytes) / 1024 / 1024 / 1024, 2) AS free_gb
+        FROM dba_free_space
+        GROUP BY tablespace_name
+      )
+      SELECT df.tablespace_name,
+             df.file_cnt,
+             df.alloc_gb,
+             ROUND(df.alloc_gb - NVL(fs.free_gb, 0), 2) AS used_gb,
+             NVL(fs.free_gb, 0) AS free_in_files_gb,
+             df.max_gb,
+             ROUND((df.max_gb - (df.alloc_gb - NVL(fs.free_gb, 0))), 2) AS real_remain_gb,
+             ROUND((df.alloc_gb - NVL(fs.free_gb, 0)) / NULLIF(df.max_gb, 0) * 100, 2) AS used_pct_of_max
+      FROM df
+      LEFT JOIN fs ON df.tablespace_name = fs.tablespace_name
+      ORDER BY used_pct_of_max DESC
+
+  oracle_top_sql_ash:
+    kind: oracle
+    description: "Top SQL_IDs and wait events from Active Session History (gv$active_session_history) over the last N minutes."
+    tags: ["oracle", "ash", "sql", "tuning"]
+    parameters:
+      - name: minutes
+        type: integer
+        description: "Lookback window in minutes (default 30, max 1440)"
+        default: 30
+        minimum: 1
+        maximum: 1440
+      - name: limit
+        type: integer
+        description: "Top N rows (default 20, max 100)"
+        default: 20
+        minimum: 1
+        maximum: 100
+    statement: |
+      SELECT inst_id, sql_id, sql_plan_hash_value,
+             NVL(event, 'ON CPU') AS wait_event,
+             NVL(wait_class, 'CPU') AS wait_class,
+             COUNT(*) AS ash_samples,
+             COUNT(DISTINCT session_id) AS distinct_sessions
+      FROM gv$active_session_history
+      WHERE sample_time >= SYSDATE - (:minutes / 1440)
+        AND sql_id IS NOT NULL
+      GROUP BY inst_id, sql_id, sql_plan_hash_value, NVL(event, 'ON CPU'), NVL(wait_class, 'CPU')
+      ORDER BY ash_samples DESC
+      FETCH FIRST :limit ROWS ONLY
+    statement_11g: |
+      SELECT * FROM (
+        SELECT inst_id, sql_id, sql_plan_hash_value,
+               NVL(event, 'ON CPU') AS wait_event,
+               NVL(wait_class, 'CPU') AS wait_class,
+               COUNT(*) AS ash_samples,
+               COUNT(DISTINCT session_id) AS distinct_sessions
+        FROM gv$active_session_history
+        WHERE sample_time >= SYSDATE - (:minutes / 1440)
+          AND sql_id IS NOT NULL
+        GROUP BY inst_id, sql_id, sql_plan_hash_value, NVL(event, 'ON CPU'), NVL(wait_class, 'CPU')
+        ORDER BY ash_samples DESC
+      ) WHERE ROWNUM <= :limit
+
+  oracle_sql_plan_and_stats:
+    kind: oracle
+    description: "Inspect cursor stats across RAC nodes for a specific Oracle SQL_ID (executions, avg elapsed ms, buffer gets, plan hash)."
+    tags: ["oracle", "sql", "tuning"]
+    parameters:
+      - name: sql_id
+        type: string
+        description: "13-character Oracle SQL_ID"
+        required: true
+        pattern: "^[a-zA-Z0-9]{13}$"
+    statement: |
+      SELECT inst_id, sql_id, child_number, plan_hash_value, parsing_schema_name, module,
+             executions,
+             ROUND(elapsed_time / 1000 / GREATEST(executions, 1), 2) AS avg_elapsed_ms,
+             ROUND(cpu_time / 1000 / GREATEST(executions, 1), 2) AS avg_cpu_ms,
+             ROUND(buffer_gets / GREATEST(executions, 1), 1) AS avg_buffer_gets,
+             ROUND(disk_reads / GREATEST(executions, 1), 1) AS avg_disk_reads,
+             ROUND(rows_processed / GREATEST(executions, 1), 1) AS avg_rows,
+             last_active_time,
+             SUBSTR(sql_text, 1, 500) AS sql_text_snippet
+      FROM gv$sql
+      WHERE sql_id = :sql_id
+      ORDER BY elapsed_time DESC
+
+  oracle_awr_sql_history:
+    kind: oracle
+    description: "Historical AWR performance & plan-hash trend for a specific SQL_ID over the last N days."
+    tags: ["oracle", "awr", "sql", "tuning"]
+    parameters:
+      - name: sql_id
+        type: string
+        description: "13-character Oracle SQL_ID"
+        required: true
+        pattern: "^[a-zA-Z0-9]{13}$"
+      - name: days
+        type: integer
+        description: "Lookback days (default 7, max 60)"
+        default: 7
+        minimum: 1
+        maximum: 60
+    statement: |
+      SELECT TO_CHAR(sn.begin_interval_time, 'YYYY-MM-DD HH24:MI') AS snap_time,
+             st.instance_number AS inst_id,
+             st.plan_hash_value,
+             SUM(st.executions_delta) AS execs,
+             ROUND(SUM(st.elapsed_time_delta) / 1000 / NULLIF(SUM(st.executions_delta), 0), 2) AS avg_elapsed_ms,
+             ROUND(SUM(st.buffer_gets_delta) / NULLIF(SUM(st.executions_delta), 0), 1) AS avg_lio,
+             ROUND(SUM(st.disk_reads_delta) / NULLIF(SUM(st.executions_delta), 0), 1) AS avg_pio
+      FROM dba_hist_sqlstat st
+      JOIN dba_hist_snapshot sn
+        ON st.dbid = sn.dbid AND st.instance_number = sn.instance_number AND st.snap_id = sn.snap_id
+      WHERE st.sql_id = :sql_id
+        AND sn.begin_interval_time >= SYSDATE - :days
+      GROUP BY TO_CHAR(sn.begin_interval_time, 'YYYY-MM-DD HH24:MI'), st.instance_number, st.plan_hash_value
+      ORDER BY snap_time DESC
+
+  oracle_invalid_unusable_indexes:
+    kind: oracle
+    description: "Scan for UNUSABLE global indexes, index partitions, and index subpartitions (catches drop-partition index breakages)."
+    tags: ["oracle", "index", "health"]
+    statement: |
+      SELECT 'INDEX' AS level_type, owner, index_name, table_name, NULL AS partition_name, status
+      FROM dba_indexes
+      WHERE status = 'UNUSABLE'
+      UNION ALL
+      SELECT 'IND_PARTITION', index_owner, index_name, NULL, partition_name, status
+      FROM dba_ind_partitions
+      WHERE status = 'UNUSABLE'
+      UNION ALL
+      SELECT 'IND_SUBPARTITION', index_owner, index_name, NULL, subpartition_name, status
+      FROM dba_ind_subpartitions
+      WHERE status = 'UNUSABLE'
+
+  oracle_top_segments:
+    kind: oracle
+    description: "Top N largest segments in a tablespace (maps LOB segments back to their owning table and column)."
+    tags: ["oracle", "storage", "lob"]
+    parameters:
+      - name: tablespace_name
+        type: string
+        description: "Tablespace name (uppercase)"
+        required: true
+        pattern: "^[A-Za-z0-9_$#]+$"
+      - name: limit
+        type: integer
+        description: "Top N segments (default 20, max 100)"
+        default: 20
+        minimum: 1
+        maximum: 100
+    statement: |
+      SELECT s.owner, s.segment_name, s.segment_type,
+             l.table_name AS lob_owner_table, l.column_name AS lob_column,
+             COUNT(*) AS part_cnt,
+             ROUND(SUM(s.bytes) / 1024 / 1024 / 1024, 2) AS size_gb
+      FROM dba_segments s
+      LEFT JOIN dba_lobs l
+        ON s.owner = l.owner AND s.segment_name = l.segment_name
+      WHERE s.tablespace_name = UPPER(:tablespace_name)
+      GROUP BY s.owner, s.segment_name, s.segment_type, l.table_name, l.column_name
+      ORDER BY size_gb DESC
+      FETCH FIRST :limit ROWS ONLY
+    statement_11g: |
+      SELECT * FROM (
+        SELECT s.owner, s.segment_name, s.segment_type,
+               l.table_name AS lob_owner_table, l.column_name AS lob_column,
+               COUNT(*) AS part_cnt,
+               ROUND(SUM(s.bytes) / 1024 / 1024 / 1024, 2) AS size_gb
+        FROM dba_segments s
+        LEFT JOIN dba_lobs l
+          ON s.owner = l.owner AND s.segment_name = l.segment_name
+        WHERE s.tablespace_name = UPPER(:tablespace_name)
+        GROUP BY s.owner, s.segment_name, s.segment_type, l.table_name, l.column_name
+        ORDER BY size_gb DESC
+      ) WHERE ROWNUM <= :limit
+
+  oracle_xplan_cursor:
+    kind: oracle
+    description: "Display actual cached execution plan from shared pool for a specific Oracle SQL_ID via DBMS_XPLAN.DISPLAY_CURSOR."
+    tags: ["oracle", "sql", "plan", "tuning"]
+    parameters:
+      - name: sql_id
+        type: string
+        description: "13-character Oracle SQL_ID"
+        required: true
+        pattern: "^[a-zA-Z0-9]{13}$"
+    statement: |
+      SELECT plan_table_output
+      FROM TABLE(DBMS_XPLAN.DISPLAY_CURSOR(:sql_id, NULL, 'TYPICAL'))
+
+  oracle_asm_diskgroups:
+    kind: oracle
+    description: "Oracle ASM diskgroup capacity, redundancy, free/usable space (GB), and used percentage."
+    tags: ["oracle", "asm", "storage"]
+    statement: |
+      SELECT group_number,
+             name,
+             state,
+             type AS redundancy,
+             ROUND(total_mb / 1024, 2) AS total_gb,
+             ROUND(free_mb / 1024, 2) AS free_gb,
+             ROUND(usable_file_mb / 1024, 2) AS usable_gb,
+             ROUND((total_mb - free_mb) / NULLIF(total_mb, 0) * 100, 2) AS used_pct,
+             offline_disks
+      FROM v$asm_diskgroup
+      ORDER BY used_pct DESC
+
+  oracle_deadlock_history:
+    kind: oracle
+    description: "RAC-wide historical deadlock audit: combines AWR dba_hist_sysstat hourly deltas and live gv$sysstat delta for 'enqueue deadlocks' across all instances over the last N hours."
+    tags: ["oracle", "lock", "deadlock", "awr", "rac"]
+    parameters:
+      - name: hours
+        type: integer
+        description: "Lookback window in hours (default 6, max 168)"
+        default: 6
+        minimum: 1
+        maximum: 168
+    statement: |
+      WITH snaps AS (
+        SELECT snap_id, instance_number, begin_interval_time, end_interval_time
+        FROM dba_hist_snapshot
+        WHERE end_interval_time >= SYSDATE - ((:hours + 1) / 24)
+      ),
+      awr_delta AS (
+        SELECT s.instance_number AS inst_id,
+               s.snap_id,
+               TO_CHAR(s.begin_interval_time, 'YYYY-MM-DD HH24:MI') AS window_start,
+               TO_CHAR(s.end_interval_time, 'YYYY-MM-DD HH24:MI') AS window_end,
+               st.stat_name,
+               st.value AS cumulative_value,
+               CASE
+                 WHEN st.value >= LAG(st.value) OVER (PARTITION BY s.instance_number, st.stat_name ORDER BY s.snap_id)
+                 THEN st.value - LAG(st.value) OVER (PARTITION BY s.instance_number, st.stat_name ORDER BY s.snap_id)
+                 ELSE NULL
+               END AS delta_deadlocks,
+               ROW_NUMBER() OVER (PARTITION BY s.instance_number, st.stat_name ORDER BY s.snap_id DESC) AS rn_latest
+        FROM snaps s
+        JOIN dba_hist_sysstat st
+          ON s.snap_id = st.snap_id
+         AND s.instance_number = st.instance_number
+        WHERE st.stat_name = 'enqueue deadlocks'
+      ),
+      live_delta AS (
+        SELECT g.inst_id,
+               NULL AS snap_id,
+               a.window_end AS window_start,
+               TO_CHAR(SYSDATE, 'YYYY-MM-DD HH24:MI') AS window_end,
+               g.name AS stat_name,
+               g.value AS cumulative_value,
+               CASE WHEN g.value >= a.cumulative_value THEN g.value - a.cumulative_value ELSE g.value END AS delta_deadlocks
+        FROM gv$sysstat g
+        LEFT JOIN awr_delta a
+          ON g.inst_id = a.inst_id AND a.rn_latest = 1
+        WHERE g.name = 'enqueue deadlocks'
+      )
+      SELECT inst_id, snap_id, window_start, window_end, stat_name, cumulative_value, delta_deadlocks
+      FROM (
+        SELECT inst_id, snap_id, window_start, window_end, stat_name, cumulative_value, delta_deadlocks
+        FROM awr_delta
+        WHERE delta_deadlocks IS NOT NULL
+        UNION ALL
+        SELECT inst_id, snap_id, window_start, window_end, stat_name, cumulative_value, delta_deadlocks
+        FROM live_delta
+      )
+      ORDER BY inst_id, window_start
+
+  oracle_lock_wait_history:
+    kind: oracle
+    description: "RAC-wide cumulative lock & concurrency wait summary over the last N hours: merges AWR dba_hist_system_event and live gv$system_event deltas to capture sub-second waits missed by ASH sampling."
+    tags: ["oracle", "lock", "wait", "awr", "rac"]
+    parameters:
+      - name: hours
+        type: integer
+        description: "Lookback window in hours (default 4, max 72)"
+        default: 4
+        minimum: 1
+        maximum: 72
+    statement: |
+      WITH snaps AS (
+        SELECT snap_id, instance_number, end_interval_time
+        FROM dba_hist_snapshot
+        WHERE end_interval_time >= SYSDATE - ((:hours + 1) / 24)
+      ),
+      awr_raw AS (
+        SELECT s.instance_number AS inst_id,
+               s.snap_id,
+               e.wait_class,
+               e.event_name,
+               e.total_waits,
+               e.time_waited_micro,
+               e.total_waits - LAG(e.total_waits) OVER (PARTITION BY s.instance_number, e.event_name ORDER BY s.snap_id) AS d_waits,
+               e.time_waited_micro - LAG(e.time_waited_micro) OVER (PARTITION BY s.instance_number, e.event_name ORDER BY s.snap_id) AS d_micro,
+               ROW_NUMBER() OVER (PARTITION BY s.instance_number, e.event_name ORDER BY s.snap_id DESC) AS rn_latest
+        FROM snaps s
+        JOIN dba_hist_system_event e
+          ON s.snap_id = e.snap_id
+         AND s.instance_number = e.instance_number
+        WHERE e.event_name LIKE 'enq: TX%'
+           OR e.event_name LIKE 'enq: TM%'
+           OR e.event_name IN (
+                'cursor: pin S wait on X',
+                'row cache lock',
+                'library cache lock',
+                'library cache pin',
+                'enq: CF - contention',
+                'enq: HW - contention',
+                'enq: SQ - contention',
+                'DFS lock handle'
+              )
+      ),
+      awr_sum AS (
+        SELECT inst_id, wait_class, event_name,
+               SUM(CASE WHEN d_waits > 0 THEN d_waits ELSE 0 END) AS waits,
+               SUM(CASE WHEN d_micro > 0 THEN d_micro ELSE 0 END) AS micro
+        FROM awr_raw
+        WHERE d_waits IS NOT NULL
+        GROUP BY inst_id, wait_class, event_name
+      ),
+      live_tail AS (
+        SELECT c.inst_id, c.wait_class, c.event AS event_name,
+               CASE WHEN c.total_waits >= NVL(a.total_waits, 0) THEN c.total_waits - NVL(a.total_waits, 0) ELSE 0 END AS waits,
+               CASE WHEN c.time_waited_micro >= NVL(a.time_waited_micro, 0) THEN c.time_waited_micro - NVL(a.time_waited_micro, 0) ELSE 0 END AS micro
+        FROM gv$system_event c
+        LEFT JOIN awr_raw a
+          ON c.inst_id = a.inst_id AND c.event = a.event_name AND a.rn_latest = 1
+        WHERE c.event LIKE 'enq: TX%'
+           OR c.event LIKE 'enq: TM%'
+           OR c.event IN (
+                'cursor: pin S wait on X',
+                'row cache lock',
+                'library cache lock',
+                'library cache pin',
+                'enq: CF - contention',
+                'enq: HW - contention',
+                'enq: SQ - contention',
+                'DFS lock handle'
+              )
+      ),
+      combined AS (
+        SELECT inst_id, wait_class, event_name, SUM(waits) AS total_waits, SUM(micro) AS total_micro
+        FROM (
+          SELECT inst_id, wait_class, event_name, waits, micro FROM awr_sum
+          UNION ALL
+          SELECT inst_id, wait_class, event_name, waits, micro FROM live_tail
+        )
+        GROUP BY inst_id, wait_class, event_name
+      )
+      SELECT inst_id,
+             wait_class,
+             event_name,
+             total_waits,
+             ROUND(total_micro / 1000000, 3) AS total_wait_sec,
+             ROUND(total_micro / 1000 / NULLIF(total_waits, 0), 2) AS avg_wait_ms
+      FROM combined
+      WHERE total_waits > 0
+      ORDER BY total_wait_sec DESC
+
+  oracle_ash_lock_waits:
+    kind: oracle
+    description: "Detailed RAC ASH lock & concurrency wait samples over the last N minutes with blocker inst/SID, waited_ms, username, object name, and SQL_ID."
+    tags: ["oracle", "lock", "ash", "rac"]
+    parameters:
+      - name: minutes
+        type: integer
+        description: "Lookback window in minutes (default 120, max 1440)"
+        default: 120
+        minimum: 1
+        maximum: 1440
+      - name: limit
+        type: integer
+        description: "Max rows to return (default 50, max 200)"
+        default: 50
+        minimum: 1
+        maximum: 200
+    statement: |
+      SELECT h.inst_id,
+             TO_CHAR(h.sample_time, 'YYYY-MM-DD HH24:MI:SS') AS sample_time,
+             h.session_type,
+             u.username,
+             h.session_id || ',' || h.session_serial# AS waiter_sid,
+             h.program,
+             h.sql_id,
+             h.event,
+             h.blocking_inst_id || ':' || h.blocking_session || ',' || h.blocking_session_serial# AS blocker,
+             h.blocking_session_status AS blocker_status,
+             CASE WHEN o.object_name IS NOT NULL THEN o.owner || '.' || o.object_name ELSE NULL END AS object_name,
+             ROUND(h.time_waited / 1000, 1) AS waited_ms
+      FROM gv$active_session_history h
+      LEFT JOIN dba_users u ON h.user_id = u.user_id
+      LEFT JOIN dba_objects o ON h.current_obj# = o.object_id AND h.current_obj# > 0
+      WHERE h.sample_time >= SYSDATE - (:minutes / 1440)
+        AND (
+             h.event LIKE 'enq: TX%'
+             OR h.event LIKE 'enq: TM%'
+             OR h.event IN ('cursor: pin S wait on X', 'row cache lock', 'library cache lock', 'library cache pin')
+            )
+      ORDER BY h.sample_time DESC
+      FETCH FIRST :limit ROWS ONLY
+    statement_11g: |
+      SELECT * FROM (
+        SELECT h.inst_id,
+               TO_CHAR(h.sample_time, 'YYYY-MM-DD HH24:MI:SS') AS sample_time,
+               h.session_type,
+               u.username,
+               h.session_id || ',' || h.session_serial# AS waiter_sid,
+               h.program,
+               h.sql_id,
+               h.event,
+               h.blocking_inst_id || ':' || h.blocking_session || ',' || h.blocking_session_serial# AS blocker,
+               h.blocking_session_status AS blocker_status,
+               CASE WHEN o.object_name IS NOT NULL THEN o.owner || '.' || o.object_name ELSE NULL END AS object_name,
+               ROUND(h.time_waited / 1000, 1) AS waited_ms
+        FROM gv$active_session_history h
+        LEFT JOIN dba_users u ON h.user_id = u.user_id
+        LEFT JOIN dba_objects o ON h.current_obj# = o.object_id AND h.current_obj# > 0
+        WHERE h.sample_time >= SYSDATE - (:minutes / 1440)
+          AND (
+               h.event LIKE 'enq: TX%'
+               OR h.event LIKE 'enq: TM%'
+               OR h.event IN ('cursor: pin S wait on X', 'row cache lock', 'library cache lock', 'library cache pin')
+              )
+        ORDER BY h.sample_time DESC
+      ) WHERE ROWNUM <= :limit
+
+  # ============================================================================
+  # MYSQL (5.7 / 8.0 / 8.4)
+  # ============================================================================
+
+  mysql_server_overview:
+    kind: mysql
+    description: "MySQL server overview: version, hostname, read_only, max_connections, buffer pool size, uptime."
+    tags: ["mysql", "health"]
+    statement: |
+      SELECT @@hostname AS host_name,
+             @@version AS version,
+             @@read_only AS read_only,
+             @@super_read_only AS super_read_only,
+             @@max_connections AS max_connections,
+             ROUND(@@innodb_buffer_pool_size / 1024 / 1024 / 1024, 2) AS buffer_pool_gb,
+             @@transaction_isolation AS tx_isolation
+
+  mysql_active_processlist:
+    kind: mysql
+    description: "Active non-Sleep MySQL sessions sorted by execution time."
+    tags: ["mysql", "session", "slow"]
+    parameters:
+      - name: min_time_sec
+        type: integer
+        description: "Minimum execution time in seconds (default 1)"
+        default: 1
+        minimum: 0
+        maximum: 86400
+      - name: limit
+        type: integer
+        description: "Max sessions (default 50)"
+        default: 50
+        minimum: 1
+        maximum: 200
+    statement: |
+      SELECT id, user, host, db, command, time AS time_sec, state, LEFT(info, 500) AS sql_snippet
+      FROM information_schema.processlist
+      WHERE command <> 'Sleep'
+        AND time >= %(min_time_sec)s
+      ORDER BY time DESC
+      LIMIT %(limit)s
+
+  mysql_innodb_lock_waits:
+    kind: mysql
+    description: "Current InnoDB lock wait chain (auto-switches between MySQL 8.0 performance_schema.data_lock_waits and 5.7 information_schema.innodb_lock_waits)."
+    tags: ["mysql", "lock", "innodb"]
+    statement: |
+      SELECT r.trx_id AS waiting_trx_id,
+             r.trx_mysql_thread_id AS waiting_thread,
+             r.trx_state AS waiting_state,
+             TIMESTAMPDIFF(SECOND, r.trx_wait_started, NOW()) AS wait_sec,
+             LEFT(r.trx_query, 400) AS waiting_query,
+             b.trx_id AS blocking_trx_id,
+             b.trx_mysql_thread_id AS blocking_thread,
+             b.trx_state AS blocking_state,
+             TIMESTAMPDIFF(SECOND, b.trx_started, NOW()) AS blocking_trx_age_sec,
+             LEFT(b.trx_query, 400) AS blocking_query
+      FROM performance_schema.data_lock_waits w
+      JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_engine_transaction_id
+      JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_engine_transaction_id
+      ORDER BY wait_sec DESC
+      LIMIT 100
+    statement_57: |
+      SELECT r.trx_id AS waiting_trx_id,
+             r.trx_mysql_thread_id AS waiting_thread,
+             r.trx_state AS waiting_state,
+             TIMESTAMPDIFF(SECOND, r.trx_wait_started, NOW()) AS wait_sec,
+             LEFT(r.trx_query, 400) AS waiting_query,
+             b.trx_id AS blocking_trx_id,
+             b.trx_mysql_thread_id AS blocking_thread,
+             b.trx_state AS blocking_state,
+             TIMESTAMPDIFF(SECOND, b.trx_started, NOW()) AS blocking_trx_age_sec,
+             LEFT(b.trx_query, 400) AS blocking_query
+      FROM information_schema.innodb_lock_waits w
+      JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_trx_id
+      JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_trx_id
+      ORDER BY wait_sec DESC
+      LIMIT 100
+
+  mysql_replication_status:
+    kind: mysql
+    description: "Inspect MySQL replica status (IO/SQL threads, Seconds_Behind_Master/Source, GTID sets; auto-uses SHOW REPLICA STATUS on MySQL 8.4+)."
+    tags: ["mysql", "replication", "health"]
+    statement: "SHOW SLAVE STATUS"
+    statement_84: "SHOW REPLICA STATUS"
+
+  mysql_long_running_transactions:
+    kind: mysql
+    description: "Inspect uncommitted long-running InnoDB transactions from information_schema.innodb_trx."
+    tags: ["mysql", "innodb", "transaction", "lock"]
+    parameters:
+      - name: min_duration_sec
+        type: integer
+        description: "Minimum transaction age in seconds (default 10)"
+        default: 10
+        minimum: 0
+        maximum: 86400
+      - name: limit
+        type: integer
+        description: "Max transactions to return (default 50)"
+        default: 50
+        minimum: 1
+        maximum: 200
+    statement: |
+      SELECT t.trx_id,
+             t.trx_state,
+             t.trx_started,
+             TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) AS duration_sec,
+             t.trx_mysql_thread_id AS thread_id,
+             p.user,
+             p.host,
+             p.db,
+             p.command,
+             t.trx_rows_locked,
+             t.trx_rows_modified,
+             t.trx_isolation_level,
+             LEFT(COALESCE(t.trx_query, p.info, ''), 500) AS sql_snippet
+      FROM information_schema.innodb_trx t
+      LEFT JOIN information_schema.processlist p
+        ON p.id = t.trx_mysql_thread_id
+      WHERE TIMESTAMPDIFF(SECOND, t.trx_started, NOW()) >= %(min_duration_sec)s
+      ORDER BY duration_sec DESC
+      LIMIT %(limit)s
+
+  mysql_top_digest_sql:
+    kind: mysql
+    description: "Top slow SQL digests from performance_schema.events_statements_summary_by_digest."
+    tags: ["mysql", "sql", "tuning"]
+    parameters:
+      - name: limit
+        type: integer
+        description: "Top N SQL digests (default 20)"
+        default: 20
+        minimum: 1
+        maximum: 100
+    statement: |
+      SELECT schema_name,
+             digest,
+             count_star AS exec_cnt,
+             ROUND(sum_timer_wait / 1e9, 2) AS total_ms,
+             ROUND(avg_timer_wait / 1e9, 2) AS avg_ms,
+             ROUND(max_timer_wait / 1e9, 2) AS max_ms,
+             sum_rows_examined,
+             sum_rows_sent,
+             sum_no_index_used,
+             LEFT(digest_text, 500) AS digest_text
+      FROM performance_schema.events_statements_summary_by_digest
+      WHERE schema_name IS NOT NULL
+        AND schema_name NOT IN ('performance_schema', 'information_schema', 'mysql', 'sys')
+      ORDER BY sum_timer_wait DESC
+      LIMIT %(limit)s
+
+  mysql_table_sizes:
+    kind: mysql
+    description: "Top N largest MySQL tables with data, index, and free (fragmentation) sizes in MB."
+    tags: ["mysql", "storage"]
+    parameters:
+      - name: limit
+        type: integer
+        description: "Top N tables (default 25)"
+        default: 25
+        minimum: 1
+        maximum: 100
+    statement: |
+      SELECT table_schema, table_name, engine, table_rows,
+             ROUND((data_length + index_length) / 1024 / 1024, 2) AS total_mb,
+             ROUND(data_length / 1024 / 1024, 2) AS data_mb,
+             ROUND(index_length / 1024 / 1024, 2) AS index_mb,
+             ROUND(data_free / 1024 / 1024, 2) AS free_mb
+      FROM information_schema.tables
+      WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+      ORDER BY (data_length + index_length) DESC
+      LIMIT %(limit)s
+
+  # ============================================================================
+  # POSTGRESQL (14 - 17)
+  # ============================================================================
+
+  pg_server_overview:
+    kind: postgres
+    description: "PostgreSQL overview: version, recovery role (primary/replica), active connections, cache hit ratio, max DB XID age."
+    tags: ["postgres", "health"]
+    statement: |
+      SELECT version() AS server_version,
+             pg_is_in_recovery() AS is_replica,
+             (SELECT count(*) FROM pg_stat_activity) AS total_conns,
+             (SELECT count(*) FROM pg_stat_activity WHERE state = 'active') AS active_conns,
+             (SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction') AS idle_in_tx_conns,
+             (SELECT MAX(age(datfrozenxid)) FROM pg_database) AS max_xid_age,
+             (SELECT ROUND(100.0 * SUM(blks_hit) / NULLIF(SUM(blks_hit + blks_read), 0), 2) FROM pg_stat_database) AS cache_hit_pct
+
+  pg_active_and_locks:
+    kind: postgres
+    description: "PostgreSQL active queries, long idle-in-transaction sessions, and blocking PIDs (pg_blocking_pids)."
+    tags: ["postgres", "lock", "session"]
+    parameters:
+      - name: limit
+        type: integer
+        description: "Max sessions (default 50)"
+        default: 50
+        minimum: 1
+        maximum: 200
+    statement: |
+      SELECT pid, usename, datname, application_name, client_addr, state,
+             wait_event_type, wait_event,
+             EXTRACT(EPOCH FROM (now() - xact_start))::BIGINT AS xact_age_sec,
+             EXTRACT(EPOCH FROM (now() - query_start))::BIGINT AS query_age_sec,
+             pg_blocking_pids(pid) AS blocked_by_pids,
+             LEFT(query, 500) AS query_snippet
+      FROM pg_stat_activity
+      WHERE pid <> pg_backend_pid()
+        AND state <> 'idle'
+      ORDER BY xact_age_sec DESC NULLS LAST
+      LIMIT %(limit)s
+
+  pg_top_sql_statements:
+    kind: postgres
+    description: "Top slow SQL queries from pg_stat_statements (requires pg_stat_statements extension)."
+    tags: ["postgres", "sql", "tuning"]
+    parameters:
+      - name: limit
+        type: integer
+        description: "Top N statements (default 20)"
+        default: 20
+        minimum: 1
+        maximum: 100
+    statement: |
+      SELECT queryid, calls,
+             ROUND(total_exec_time::numeric, 2) AS total_ms,
+             ROUND(mean_exec_time::numeric, 2) AS mean_ms,
+             rows,
+             shared_blks_hit, shared_blks_read,
+             LEFT(query, 500) AS query_snippet
+      FROM pg_stat_statements
+      ORDER BY total_exec_time DESC
+      LIMIT %(limit)s
+
+  pg_bloat_and_autovacuum:
+    kind: postgres
+    description: "Top tables with dead tuple accumulation, autovacuum lag, and table sizes."
+    tags: ["postgres", "vacuum", "bloat", "storage"]
+    parameters:
+      - name: limit
+        type: integer
+        description: "Top N tables (default 25)"
+        default: 25
+        minimum: 1
+        maximum: 100
+    statement: |
+      SELECT schemaname, relname,
+             pg_size_pretty(pg_total_relation_size(relid)) AS total_size,
+             n_live_tup, n_dead_tup,
+             ROUND(100.0 * n_dead_tup / NULLIF(n_live_tup + n_dead_tup, 0), 2) AS dead_pct,
+             last_vacuum, last_autovacuum, last_analyze, last_autoanalyze
+      FROM pg_stat_user_tables
+      ORDER BY n_dead_tup DESC
+      LIMIT %(limit)s
+
+  pg_stat_io_summary:
+    kind: postgres
+    description: "PostgreSQL 16+ pg_stat_io granular I/O breakdown by backend_type, object, and context (normal vs vacuum vs bulkread)."
+    tags: ["postgres", "io", "vacuum"]
+    statement: |
+      SELECT backend_type, object, context, reads, writes, hits, evictions, fsyncs
+      FROM pg_stat_io
+      WHERE COALESCE(reads, 0) + COALESCE(writes, 0) + COALESCE(hits, 0) > 0
+      ORDER BY (COALESCE(reads, 0) + COALESCE(writes, 0)) DESC
+      LIMIT 50
+
+  pg_replication_slots:
+    kind: postgres
+    description: "Inspect PostgreSQL replication slots: type, active status, restart/flush LSN, and retained WAL lag in bytes/MB."
+    tags: ["postgres", "replication", "wal", "health"]
+    statement: |
+      SELECT slot_name,
+             plugin,
+             slot_type,
+             database,
+             temporary,
+             active,
+             active_pid,
+             restart_lsn,
+             confirmed_flush_lsn,
+             pg_wal_lsn_diff(
+               CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_lsn() END,
+               restart_lsn
+             ) AS wal_lag_bytes,
+             ROUND(
+               pg_wal_lsn_diff(
+                 CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_lsn() END,
+                 restart_lsn
+               ) / 1024.0 / 1024.0,
+               2
+             ) AS wal_lag_mb
+      FROM pg_replication_slots
+      ORDER BY wal_lag_bytes DESC NULLS LAST
+
+  # ============================================================================
+  # SQLITE (Built-in Demo & CI Self-Test)
+  # ============================================================================
+
+  sqlite_demo_slow_queries:
+    kind: sqlite
+    description: "Demo read-only curated tool: list slow queries above an elapsed_ms threshold from demo_sqlite."
+    tags: ["demo", "sql", "selftest"]
+    parameters:
+      - name: min_elapsed_ms
+        type: number
+        description: "Minimum elapsed_ms filter (default 0)"
+        default: 0
+        minimum: 0
+      - name: limit
+        type: integer
+        description: "Max rows to return (default 20)"
+        default: 20
+        minimum: 1
+        maximum: 100
+    statement: |
+      SELECT id, db_name, sql_id, elapsed_ms, executions, wait_event, sql_text
+      FROM slow_queries
+      WHERE elapsed_ms >= :min_elapsed_ms
+      ORDER BY elapsed_ms DESC
+      LIMIT :limit

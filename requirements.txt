@@ -1,0 +1,12 @@
+# Core dependencies (minimal footprint for offline/intranet deployment)
+PyYAML>=6.0
+sqlparse>=0.4.4
+
+# Database drivers (install only what your internal server connects to)
+oracledb>=2.0.0
+PyMySQL>=1.1.0
+cryptography>=41.0.0  # Required by PyMySQL for MySQL 8.0+ caching_sha256_password
+
+# Optional: uncomment for PostgreSQL support
+# psycopg[binary]>=3.1.0
+# psycopg2-binary>=2.9.9

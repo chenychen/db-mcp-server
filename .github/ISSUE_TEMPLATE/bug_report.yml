@@ -1,0 +1,33 @@
+name: Bug Report
+description: Report a bug, SQL firewall false positive/negative, or MCP client compatibility issue.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "**Security Reminder:** Never paste real database passwords, Bearer tokens, or internal production IPs."
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Database Engine / Component
+      options:
+        - Oracle (11g / 12c / 19c)
+        - MySQL (5.7 / 8.0 / 8.4)
+        - PostgreSQL (14-17)
+        - SQLite
+        - MCP Protocol / Transport (HTTP / SSE / Stdio)
+        - SqlGuard Firewall
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description & Steps to Reproduce
+      placeholder: Describe what happened and how to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS, Python version, DB version, MCP client (e.g., Claude Code / Cursor / Antigravity / Alma)"

@@ -1,0 +1,29 @@
+services:
+  db-mcp:
+    build: .
+    container_name: db-mcp-server
+    restart: unless-stopped
+    ports:
+      - "8095:8095"
+    env_file:
+      - .env
+    environment:
+      DB_MCP_TRANSPORT: "http"
+      DB_MCP_HOST: "0.0.0.0"
+      DB_MCP_PORT: "8095"
+      DB_MCP_AUTH: "on"
+      # Uncomment if mounting Oracle Instant Client below:
+      # ORACLE_CLIENT_LIB_DIR: "/opt/oracle/instantclient"
+      # TNS_ADMIN: "/opt/oracle/network/admin"
+    volumes:
+      - ./config:/app/config:ro
+      - ./logs:/app/logs
+      - ./data:/app/data
+      # Optional: mount Oracle Instant Client & tnsnames.ora for Oracle 11g thick mode
+      # - /opt/oracle/instantclient_19_25:/opt/oracle/instantclient:ro
+      # - /opt/oracle/network/admin:/opt/oracle/network/admin:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true

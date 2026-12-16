@@ -1,0 +1,29 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Secrets, private configs & runtime data (NEVER commit!)
+.env
+.env.*
+!.env.example
+config/sources.local.yaml
+config/*.local.yaml
+*credentials*.json
+mcp_token.txt
+data/mcp_token.txt
+data/*.db
+data/*.sqlite*
+logs/
+*.log
+
+# Offline binary bundles & OS junk
+wheelhouse/
+*.whl
+NUL
+.DS_Store
+Thumbs.db

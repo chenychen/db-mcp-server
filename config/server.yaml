@@ -1,0 +1,64 @@
+# ==============================================================================
+# DB-MCP Server Global Configuration
+# Inspired by Google MCP Toolbox for Databases (genai-toolbox) & Oracle SQLcl MCP
+# ==============================================================================
+
+http:
+  # Local workstation: 127.0.0.1
+  # Shared server deployment: 0.0.0.0 (auto-enforces Bearer token auth!)
+  host: "${DB_MCP_HOST:-127.0.0.1}"
+  port: 8095
+  # MCP 2025-06-18 Origin allowlist (DNS Rebinding protection).
+  # Empty list allows localhost / 127.0.0.1 / [::1] only; add explicit origins or "*" to allow all.
+  allowed_origins: []
+  # Idle HTTP/SSE session TTL in seconds (default 1800s = 30 min)
+  session_ttl_sec: 1800
+
+auth:
+  # auto (recommended): loopback skips token; 0.0.0.0 / non-loopback auto-enforces Bearer token
+  # on: always enforce Bearer / X-MCP-Token (reads DB_MCP_TOKEN env or auto-generates data/mcp_token.txt)
+  # off: disable token check (only for trusted isolated networks)
+  mode: "${DB_MCP_AUTH:-auto}"
+  tokens: []
+  # Optional CIDR allowlist (empty = allow all authenticated callers)
+  # Example: ["127.0.0.1/32", "192.0.2.0/24", "198.51.100.0/24"]
+  ip_allowlist: []
+  # Optional trusted reverse-proxy CIDRs (e.g. ["127.0.0.1/32"] when fronted by local Nginx).
+  # Only when the TCP peer IP matches trusted_proxies are X-Forwarded-For / X-Real-IP honored.
+  trusted_proxies: []
+
+mcp:
+  # auto: expose 8 core meta-tools + curated tools matching enabled source kinds
+  # compact: only expose 8 core meta-tools (lowest LLM token usage)
+  # expanded: expose 8 core meta-tools + ALL curated tools from tools.yaml
+  tool_exposure: "auto"
+
+defaults:
+  # Default restrict level for any source that omits restrict_level:
+  #   strict       -> ONLY pre-approved curated tools in tools.yaml can run (recommended for prod!)
+  #   readonly_sql -> Curated tools + firewall-gated single SELECT/WITH/SHOW queries
+  restrict_level: "strict"
+  timeout_sec: 30
+  max_rows: 200
+
+security:
+  max_sql_length: 20000
+  max_cell_chars: 2000
+  # Extra tables/views blocked in addition to the hard-coded DB auth catalog floor
+  denied_tables:
+    - "secret_db_credentials"
+    - "dba_users_with_defpwd"
+    - "mysql.user"
+    - "pg_authid"
+    - "pg_shadow"
+  # Optional table-name prefixes to block (e.g. CMDB credential tables in your environment)
+  denied_table_prefixes:
+    - "secret_db_"
+
+audit:
+  # Structured JSONL audit trail (never stores passwords; records sql_hash, duration, row_count, client_id)
+  log_path: "logs/audit.jsonl"
+
+assets:
+  # Optional read-only local asset metadata JSON (account/password fields are automatically stripped)
+  inventory_json: "${DB_MCP_ASSETS_JSON:-}"
