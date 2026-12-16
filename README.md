@@ -73,7 +73,13 @@ cd db-mcp-server
 
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install PyYAML sqlparse      # Core only; add oracledb / PyMySQL / psycopg as needed
+
+# Install core + the database drivers you need:
+pip install -e .                 # Core only (SQLite demo & tests)
+# pip install -e ".[oracle]"     # + Oracle (python-oracledb)
+# pip install -e ".[mysql]"      # + MySQL (PyMySQL + cryptography for 8.0+)
+# pip install -e ".[postgres]"   # + PostgreSQL (psycopg3)
+# pip install -e ".[all]"        # + All engines (Oracle + MySQL + PostgreSQL)
 
 # Initialize the local SQLite demo fixture and verify config
 PYTHONUTF8=1 python server.py --init-demo-db
@@ -97,6 +103,8 @@ cp .env.example .env
 cp config/sources.example.yaml config/sources.local.yaml
 # Edit .env (read-only credentials) and config/sources.local.yaml (your instances)
 ```
+
+> For step-by-step **Python driver installation, Oracle Instant Client (11g/19c Thick mode), and least-privilege read-only DDL scripts** for Oracle, MySQL, and PostgreSQL, see [Database Setup & Onboarding Guide](./docs/en/DATABASE_SETUP_GUIDE.md).
 
 For large Oracle/MySQL/PostgreSQL fleets, generate `config/sources.local.yaml` directly from `tnsnames.ora` and/or a CMDB JSON export with zero plaintext passwords:
 
@@ -197,6 +205,7 @@ python server.py --transport http --host 0.0.0.0 --port 8095
 
 | Guide | English | 简体中文 |
 | :--- | :---: | :---: |
+| **Database Drivers, Instant Client & Read-Only Account Setup (Oracle / MySQL / PG)** | [docs/en/DATABASE_SETUP_GUIDE.md](./docs/en/DATABASE_SETUP_GUIDE.md) | [docs/zh-CN/DATABASE_SETUP_GUIDE.md](./docs/zh-CN/DATABASE_SETUP_GUIDE.md) |
 | **Architecture & 6-Layer Security Whitepaper** | [docs/en/ARCHITECTURE_AND_SECURITY.md](./docs/en/ARCHITECTURE_AND_SECURITY.md) | [docs/zh-CN/ARCHITECTURE_AND_SECURITY.md](./docs/zh-CN/ARCHITECTURE_AND_SECURITY.md) |
 | **Custom YAML Tools, Deployment & Client Setup** | [docs/en/CUSTOM_TOOLS_AND_DEPLOYMENT.md](./docs/en/CUSTOM_TOOLS_AND_DEPLOYMENT.md) | [docs/zh-CN/CUSTOM_TOOLS_AND_DEPLOYMENT.md](./docs/zh-CN/CUSTOM_TOOLS_AND_DEPLOYMENT.md) |
 | **Security Policy & Vulnerability Disclosure** | [SECURITY.md](./SECURITY.md) | — |

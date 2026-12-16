@@ -73,7 +73,13 @@ cd db-mcp-server
 
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install PyYAML sqlparse      # 仅核心依赖；按需再装 oracledb / PyMySQL / psycopg
+
+# 安装核心依赖及所需数据库驱动：
+pip install -e .                 # 仅核心（内置 SQLite 演示库与单测）
+# pip install -e ".[oracle]"     # + Oracle（python-oracledb）
+# pip install -e ".[mysql]"      # + MySQL（PyMySQL + cryptography，适配 8.0+）
+# pip install -e ".[postgres]"   # + PostgreSQL（psycopg3）
+# pip install -e ".[all]"        # + 全引擎（Oracle + MySQL + PostgreSQL）
 
 # 初始化内置 SQLite 演示库并校验配置
 PYTHONUTF8=1 python server.py --init-demo-db
@@ -97,6 +103,8 @@ cp .env.example .env
 cp config/sources.example.yaml config/sources.local.yaml
 # 按需编辑 .env（只读凭据）与 config/sources.local.yaml（你的实例清单）
 ```
+
+> **Oracle（Instant Client 厚模式 / 11g / 19c RAC）、MySQL（5.7 / 8.0 / 8.4）、PostgreSQL（14–17）** 的完整 Python 驱动安装、客户端配置、最小权限建只读账号 DDL 与报错速查，详见 [数据库驱动安装与接入指引](./docs/zh-CN/DATABASE_SETUP_GUIDE.md)。
 
 如果有大批 Oracle / MySQL / PostgreSQL 实例，可直接用通用同步脚本从 `tnsnames.ora` 和/或 CMDB JSON 一键生成零明文密码的 `config/sources.local.yaml`：
 
@@ -197,6 +205,7 @@ python server.py --transport http --host 0.0.0.0 --port 8095
 
 | 文档主题 | English | 简体中文 |
 | :--- | :---: | :---: |
+| **数据库驱动安装、Instant Client 与最小权限只读账号指引（Oracle / MySQL / PG）** | [docs/en/DATABASE_SETUP_GUIDE.md](./docs/en/DATABASE_SETUP_GUIDE.md) | [docs/zh-CN/DATABASE_SETUP_GUIDE.md](./docs/zh-CN/DATABASE_SETUP_GUIDE.md) |
 | **系统架构与 6 层只读安全白皮书** | [docs/en/ARCHITECTURE_AND_SECURITY.md](./docs/en/ARCHITECTURE_AND_SECURITY.md) | [docs/zh-CN/ARCHITECTURE_AND_SECURITY.md](./docs/zh-CN/ARCHITECTURE_AND_SECURITY.md) |
 | **自定义 YAML 工具、生产部署与多客户端接入指南** | [docs/en/CUSTOM_TOOLS_AND_DEPLOYMENT.md](./docs/en/CUSTOM_TOOLS_AND_DEPLOYMENT.md) | [docs/zh-CN/CUSTOM_TOOLS_AND_DEPLOYMENT.md](./docs/zh-CN/CUSTOM_TOOLS_AND_DEPLOYMENT.md) |
 | **安全策略与漏洞披露** | [SECURITY.md](./SECURITY.md) | — |
