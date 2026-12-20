@@ -10,6 +10,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/MCP-2025--06--18%20%7C%202025--03--26%20%7C%202024--11--05-10B981.svg)](https://modelcontextprotocol.io/)
 [![Read-Only](https://img.shields.io/badge/Security-6--Layer%20Read--Only%20Defense-DC2626.svg)](./SECURITY.md)
+[![M8ven Score](https://m8ven.ai/badge/mcp/chenychen-db-mcp-server-wgfche?v=9a576bf465cab2b5283f7b299e37e7d4)](https://m8ven.ai/mcp/chenychen-db-mcp-server-wgfche?s=readme)
 
 [English](./README.md) | **简体中文**
 
