@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "db-mcp-server"
+name = "readonly-db-mcp-server"
 version = "1.0.0"
 description = "Enterprise Read-Only DBA MCP Server for Oracle (11g/12c/19c RAC), MySQL (5.7/8.0/8.4), PostgreSQL (14-17), and SQLite with 6-layer SQL firewall and declarative YAML diagnostics."
 readme = "README.md"
