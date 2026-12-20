@@ -2,6 +2,8 @@
 
 # db-mcp-server
 
+<!-- mcp-name: io.github.chenychen/db-mcp-server -->
+
 **Enterprise Read-Only DBA Model Context Protocol (MCP) Server**
 
 *Oracle (11g / 12c / 19c RAC) · MySQL (5.7 / 8.0 / 8.4 LTS) · PostgreSQL (14–17) · SQLite*
