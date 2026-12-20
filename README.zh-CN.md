@@ -6,11 +6,14 @@
 
 *Oracle (11g / 12c / 19c RAC) · MySQL (5.7 / 8.0 / 8.4 LTS) · PostgreSQL (14–17) · SQLite*
 
+[![PyPI](https://img.shields.io/pypi/v/readonly-db-mcp-server.svg)](https://pypi.org/project/readonly-db-mcp-server/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/MCP-2025--06--18%20%7C%202025--03--26%20%7C%202024--11--05-10B981.svg)](https://modelcontextprotocol.io/)
 [![Read-Only](https://img.shields.io/badge/Security-6--Layer%20Read--Only%20Defense-DC2626.svg)](./SECURITY.md)
 [![M8ven Score](https://m8ven.ai/badge/mcp/chenychen-db-mcp-server-wgfche?v=9a576bf465cab2b5283f7b299e37e7d4)](https://m8ven.ai/mcp/chenychen-db-mcp-server-wgfche?s=readme)
+[![Glama Score](https://glama.ai/mcp/servers/chenychen/db-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/chenychen/db-mcp-server)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.chenychen%2Fdb--mcp--server-10B981.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chenychen/db-mcp-server)
 
 [English](./README.md) | **简体中文**
 
@@ -64,9 +67,33 @@ flowchart LR
 
 ---
 
-## 3 分钟快速上手（零外部数据库依赖）
+## 安装与 3 分钟快速上手
 
-### 1. 安装依赖并初始化内置 SQLite 演示库
+### 方式 1：通过 PyPI 直接安装（`pip`）
+
+已发布至 PyPI（包名 **`readonly-db-mcp-server`**，官方 MCP Registry 标识：`io.github.chenychen/db-mcp-server`）：
+
+```bash
+# 仅核心（内置 SQLite 支持）
+pip install readonly-db-mcp-server
+
+# 按需一并安装对应数据库驱动：
+pip install "readonly-db-mcp-server[oracle]"    # + Oracle（python-oracledb）
+pip install "readonly-db-mcp-server[mysql]"     # + MySQL（PyMySQL + cryptography，适配 8.0+）
+pip install "readonly-db-mcp-server[postgres]"  # + PostgreSQL（psycopg3）
+pip install "readonly-db-mcp-server[all]"       # + 全引擎（Oracle + MySQL + PostgreSQL）
+```
+
+准备好配置目录（放入本仓库的 [`config/server.yaml`](./config/server.yaml)、[`config/tools.yaml`](./config/tools.yaml) 以及你的 `sources.local.yaml`，参考 [`config/sources.example.yaml`](./config/sources.example.yaml)），即可通过内置命令行 `db-mcp-server` 校验并启动：
+
+```bash
+db-mcp-server --config-dir /path/to/config --check-config
+db-mcp-server --config-dir /path/to/config --transport stdio
+# 或以 Streamable HTTP + Legacy SSE 模式启动：
+db-mcp-server --config-dir /path/to/config --transport http --host 127.0.0.1 --port 8095
+```
+
+### 方式 2：源码克隆并体验内置 SQLite 演示库（零外部数据库依赖）
 
 ```bash
 git clone https://github.com/chenychen/db-mcp-server.git
@@ -87,7 +114,7 @@ PYTHONUTF8=1 python server.py --init-demo-db
 PYTHONUTF8=1 python server.py --check-config
 ```
 
-### 2. 运行全量安全、协议与多客户端自动化验收测试
+### 运行全量安全、协议与多客户端自动化验收测试
 
 ```bash
 PYTHONUTF8=1 python tests/run_tests.py
@@ -95,7 +122,7 @@ PYTHONUTF8=1 python tests/run_tests.py
 
 测试覆盖 SQL 防火墙绕过攻击、全部 28 个内置预审工具（含 Oracle 11g 与 MySQL 5.7/8.4 变体）、`strict` 与 `readonly_sql` 隔离、敏感字段脱敏、`Origin`/CIDR/`trusted_proxies`、Streamable HTTP（`2025-06-18` & `2025-03-26`）、Legacy SSE（`2024-11-05`）、Stdio 与 8 线程并发零串味。
 
-### 3. 安全接入真实生产/测试数据库
+### 安全接入真实生产/测试数据库
 
 请始终将真实数据库清单放在已被 `.gitignore` 屏蔽的 **`config/sources.local.yaml`**（启动时自动与 `config/sources.yaml` 合并）或通过环境变量 `DB_MCP_SOURCES_FILE` 指定：
 
@@ -120,6 +147,25 @@ python scripts/sync_sources.py \
 ## 主流 MCP 客户端接入
 
 ### 方式 A：本机 Stdio 直连（Claude Desktop / Antigravity / Alma / Cursor / Cline）
+
+通过 PyPI 安装（`pip install readonly-db-mcp-server`）时：
+
+```json
+{
+  "mcpServers": {
+    "db-mcp-server": {
+      "command": "db-mcp-server",
+      "args": ["--transport", "stdio", "--config-dir", "/path/to/config"],
+      "env": {
+        "PYTHONUTF8": "1",
+        "DB_MCP_LOG_LEVEL": "WARNING"
+      }
+    }
+  }
+}
+```
+
+或从源码目录直接运行（自动读取仓库内 `./config`）：
 
 ```json
 {

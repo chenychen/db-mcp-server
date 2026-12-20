@@ -8,11 +8,14 @@
 
 *Oracle (11g / 12c / 19c RAC) · MySQL (5.7 / 8.0 / 8.4 LTS) · PostgreSQL (14–17) · SQLite*
 
+[![PyPI](https://img.shields.io/pypi/v/readonly-db-mcp-server.svg)](https://pypi.org/project/readonly-db-mcp-server/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/MCP-2025--06--18%20%7C%202025--03--26%20%7C%202024--11--05-10B981.svg)](https://modelcontextprotocol.io/)
 [![Read-Only](https://img.shields.io/badge/Security-6--Layer%20Read--Only%20Defense-DC2626.svg)](./SECURITY.md)
 [![M8ven Score](https://m8ven.ai/badge/mcp/chenychen-db-mcp-server-wgfche?v=9a576bf465cab2b5283f7b299e37e7d4)](https://m8ven.ai/mcp/chenychen-db-mcp-server-wgfche?s=readme)
+[![Glama Score](https://glama.ai/mcp/servers/chenychen/db-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/chenychen/db-mcp-server)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.chenychen%2Fdb--mcp--server-10B981.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chenychen/db-mcp-server)
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -66,9 +69,33 @@ flowchart LR
 
 ---
 
-## Quick Start (3 Minutes, Zero External DB Required)
+## Installation & Quick Start
 
-### 1. Install & Run the Built-In SQLite Demo
+### Option 1: Install from PyPI (`pip`)
+
+Published on PyPI as **`readonly-db-mcp-server`** (Official MCP Registry ID: `io.github.chenychen/db-mcp-server`):
+
+```bash
+# Core only (SQLite)
+pip install readonly-db-mcp-server
+
+# Or include the database engine drivers you need:
+pip install "readonly-db-mcp-server[oracle]"    # + Oracle (python-oracledb)
+pip install "readonly-db-mcp-server[mysql]"     # + MySQL (PyMySQL + cryptography for 8.0+)
+pip install "readonly-db-mcp-server[postgres]"  # + PostgreSQL (psycopg3)
+pip install "readonly-db-mcp-server[all]"       # + All engines (Oracle + MySQL + PostgreSQL)
+```
+
+Prepare a config directory containing [`config/server.yaml`](./config/server.yaml), [`config/tools.yaml`](./config/tools.yaml), and your `sources.local.yaml` (see [`config/sources.example.yaml`](./config/sources.example.yaml)), then validate and start via the installed `db-mcp-server` CLI:
+
+```bash
+db-mcp-server --config-dir /path/to/config --check-config
+db-mcp-server --config-dir /path/to/config --transport stdio
+# Or Streamable HTTP + Legacy SSE:
+db-mcp-server --config-dir /path/to/config --transport http --host 127.0.0.1 --port 8095
+```
+
+### Option 2: Clone & Run the Built-In SQLite Demo (3 Minutes, Zero External DB)
 
 ```bash
 git clone https://github.com/chenychen/db-mcp-server.git
@@ -89,7 +116,7 @@ PYTHONUTF8=1 python server.py --init-demo-db
 PYTHONUTF8=1 python server.py --check-config
 ```
 
-### 2. Run the Full Automated Acceptance Suite
+### Run the Full Automated Acceptance Suite
 
 ```bash
 PYTHONUTF8=1 python tests/run_tests.py
@@ -97,7 +124,7 @@ PYTHONUTF8=1 python tests/run_tests.py
 
 Covers SQL firewall bypasses, all 28 curated YAML tools (including Oracle 11g & MySQL 5.7/8.4 variants), `strict` vs `readonly_sql` enforcement, secret redaction, Origin/CIDR/`trusted_proxies`, Streamable HTTP (`2025-06-18` & `2025-03-26`), Legacy SSE (`2024-11-05`), Stdio, and 8-thread concurrency.
 
-### 3. Connect Your Real Databases Safely
+### Connect Your Real Databases Safely
 
 Keep your private database inventory **out of Git** by placing it in gitignored `config/sources.local.yaml` (automatically merged with `config/sources.yaml` at startup) or setting `DB_MCP_SOURCES_FILE`:
 
@@ -122,6 +149,25 @@ python scripts/sync_sources.py \
 ## Connecting MCP Clients
 
 ### Option A: Local Stdio (Claude Desktop / Antigravity / Alma / Cursor / Cline)
+
+If installed from PyPI (`pip install readonly-db-mcp-server`):
+
+```json
+{
+  "mcpServers": {
+    "db-mcp-server": {
+      "command": "db-mcp-server",
+      "args": ["--transport", "stdio", "--config-dir", "/path/to/config"],
+      "env": {
+        "PYTHONUTF8": "1",
+        "DB_MCP_LOG_LEVEL": "WARNING"
+      }
+    }
+  }
+}
+```
+
+Or if running directly from a cloned repository (uses `./config` automatically):
 
 ```json
 {
