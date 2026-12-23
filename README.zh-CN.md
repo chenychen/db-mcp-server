@@ -14,6 +14,7 @@
 [![M8ven Score](https://m8ven.ai/badge/mcp/chenychen-db-mcp-server-wgfche?v=9a576bf465cab2b5283f7b299e37e7d4)](https://m8ven.ai/mcp/chenychen-db-mcp-server-wgfche?s=readme)
 [![Glama Score](https://glama.ai/mcp/servers/chenychen/db-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/chenychen/db-mcp-server)
 [![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.chenychen%2Fdb--mcp--server-10B981.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chenychen/db-mcp-server)
+[![DB MCP on mcprush](https://mcprush.com/badge/chenychen-db-mcp/score.svg)](https://mcprush.com/to/chenychen-db-mcp?ref=badge)
 
 [English](./README.md) | **简体中文**
 
